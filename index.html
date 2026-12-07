@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<meta name="theme-color" content="#03060d" />
+<title>Merry Christmas · christmas-tree v17.6</title>
+<meta name="description" content="An interactive particle Christmas tree — drag to rotate, scroll to zoom." />
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;background:#03060d;overflow:hidden}
+  body{font-family:"Songti SC","STSong","Noto Serif SC",Georgia,"Times New Roman",serif;color:#fff;user-select:none}
+  #scene{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+  #scene:active{cursor:grabbing}
+  .title{position:fixed;left:0;right:0;bottom:max(5vh,22px);text-align:center;pointer-events:none;opacity:0;animation:rise 2.2s 1s ease forwards}
+  .title .counter{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;letter-spacing:.22em;color:rgba(255,226,175,.5);opacity:0;transform:translateY(4px);transition:.3s ease;margin-bottom:.55em}
+  .title:focus-within .counter,.title.editing .counter{opacity:1;transform:none}
+  .title h1{
+    margin:0 auto;max-width:92vw;padding:0 .1em;
+    font-weight:500;font-size:clamp(24px,5.4vw,60px);line-height:1.28;letter-spacing:.12em;
+    pointer-events:auto;cursor:text;outline:none;caret-color:#ffd479;
+    word-break:break-word;
+    background:linear-gradient(100deg,#a9761f 0%,#f2cd6a 12%,#fffbe8 24%,#ffd166 36%,#c8992a 50%,#ffe9a8 64%,#f7d774 78%,#a9761f 100%);
+    background-size:300% 100%;
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    animation:shine 4.5s linear infinite, glow 3.2s ease-in-out infinite;
+    transition:font-size .25s ease;
+  }
+  .title h1.long{font-size:clamp(19px,3.6vw,40px)}
+  .title h1:empty::before{content:attr(data-placeholder);-webkit-text-fill-color:rgba(255,236,200,.3)}
+  .title h1:hover{text-shadow:0 0 30px rgba(255,200,110,.35)}
+  .title p{margin:.75em 0 0;font-size:clamp(11px,1.5vw,15px);letter-spacing:.46em;color:rgba(255,226,175,.62);text-indent:.46em}
+  @keyframes shine{from{background-position:0% 50%}to{background-position:300% 50%}}
+  @keyframes glow{0%,100%{filter:drop-shadow(0 0 12px rgba(255,186,86,.30))}50%{filter:drop-shadow(0 0 28px rgba(255,208,120,.66))}}
+  .badge{position:fixed;top:22px;left:24px;display:flex;align-items:center;gap:9px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;letter-spacing:.08em;color:rgba(214,232,255,.5);opacity:0;animation:fade 1.6s .6s ease forwards}
+  .badge i{width:6px;height:6px;border-radius:50%;background:#5ee08a;box-shadow:0 0 10px #5ee08a,0 0 22px rgba(94,224,138,.6);animation:blink 2.6s infinite ease-in-out}
+  .tools{position:fixed;top:18px;right:18px;display:flex;gap:10px;opacity:0;animation:fade 1.6s .8s ease forwards}
+  .tools button{width:40px;height:40px;border-radius:50%;cursor:pointer;border:1px solid rgba(255,226,175,.22);background:rgba(12,20,36,.55);backdrop-filter:blur(8px);color:rgba(255,232,190,.8);font-size:15px;line-height:1;display:grid;place-items:center;transition:.25s ease}
+  .tools button:hover{border-color:rgba(255,214,140,.55);color:#ffe6b0;transform:translateY(-1px)}
+  .tools button.on{border-color:rgba(255,214,140,.7);color:#ffd480;box-shadow:0 0 18px rgba(255,190,90,.28)}
+  .hint{position:fixed;right:22px;bottom:20px;font-size:11px;letter-spacing:.14em;color:rgba(200,220,255,.28);opacity:0;animation:fade 2s 2s ease forwards}
+  @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+  @media (max-width:560px){
+    .badge{top:16px;left:16px;font-size:10px}
+    .tools{top:12px;right:12px}
+    .tools button{width:36px;height:36px}
+    .hint{display:none}
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<audio id="bgm" src="bgm.mp3" loop preload="auto"></audio>
+
+<div class="badge"><i></i><span>christmas-tree · v17.6</span></div>
+
+<div class="tools">
+  <button id="sound" title="play / pause music" aria-label="music">♪</button>
+  <button id="snowBtn" title="toggle snow" aria-label="snow">❄</button>
+</div>
+
+<div class="title">
+  <span class="counter" id="counter">0 / 50</span>
+  <h1 id="greeting" contenteditable="true" spellcheck="false" role="textbox" aria-label="祝福文字，最多 50 字" data-placeholder="点击输入你的祝福">Merry Christmas</h1>
+  <p>点击文字修改 &nbsp;·&nbsp; 最多 50 字</p>
+</div>
+
+<div class="hint">拖动旋转 · 滚轮缩放</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const TAU = Math.PI * 2;
+  const cvs = document.getElementById("scene");
+  const ctx = cvs.getContext("2d", { alpha: false });
+
+  const S = {
+    W: 0, H: 0, DPR: 1,
+    cx: 0, cy: 0, viewScale: 1,
+    angle: 0.4, tilt: 0.02, zoom: 1,
+    auto: 0.20,
+    dragging: false, lastX: 0, lastY: 0,
+    t: 0, snowOn: true
+  };
+
+  const spriteCache = new Map();
+  function glow(rgb) {
+    let c = spriteCache.get(rgb);
+    if (c) return c;
+    const size = 64;
+    c = document.createElement("canvas");
+    c.width = c.height = size;
+    const g = c.getContext("2d");
+    const gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    gr.addColorStop(0,    "rgba(" + rgb + ",1)");
+    gr.addColorStop(0.18, "rgba(" + rgb + ",0.72)");
+    gr.addColorStop(0.45, "rgba(" + rgb + ",0.22)");
+    gr.addColorStop(1,    "rgba(" + rgb + ",0)");
+    g.fillStyle = gr;
+    g.beginPath();
+    g.arc(size / 2, size / 2, size / 2, 0, TAU);
+    g.fill();
+    spriteCache.set(rgb, c);
+    return c;
+  }
+
+  const TREE = { H: 530, R: 188, base: -278 };
+  const GREEN = ["64,210,120", "34,176,96", "110,240,150", "22,140,82", "150,255,185", "78,226,132"];
+  const FEST = ["255,208,110", "255,96,108", "132,214,255", "255,255,255", "255,150,210", "190,255,190"];
+
+  const body = [];
+  const lights = [];
+  const snow = [];
+  const stars = [];
+  const mound = [];
+
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  function build() {
+    body.length = 0; lights.length = 0;
+
+    const N = window.innerWidth < 700 ? 3200 : 5400;
+    for (let i = 0; i < N; i++) {
+      const u = 1 - Math.sqrt(Math.random());
+      const tier = 0.90 + 0.10 * Math.sin(u * Math.PI * 12.0);
+      const rMax = TREE.R * Math.pow(1 - u, 0.94) * tier;
+      const rf = 1 - 0.30 * Math.pow(Math.random(), 2.4);
+      const th = Math.random() * TAU;
+
+      const isFest = Math.random() < 0.055;
+      const rgb = isFest ? FEST[(Math.random() * FEST.length) | 0] : GREEN[(Math.random() * GREEN.length) | 0];
+
+      body.push({
+        x: Math.cos(th) * rMax * rf,
+        y: TREE.base + u * TREE.H + rnd(-5, 5),
+        z: Math.sin(th) * rMax * rf,
+        r: isFest ? rnd(2.4, 3.8) : rnd(0.85, 2.0),
+        rgb: rgb,
+        a: isFest ? rnd(0.6, 0.9) : rnd(0.3, 0.72),
+        ph: Math.random() * TAU,
+        tw: isFest ? rnd(1.6, 3.6) : rnd(0.5, 1.4)
+      });
+    }
+
+    const TURNS = 7.5, M = 150;
+    for (let k = 0; k < M; k++) {
+      const u = (k + 0.5) / M;
+      const th = u * TAU * TURNS;
+      const r = TREE.R * Math.pow(1 - u, 0.94) * 1.02;
+      lights.push({
+        x: Math.cos(th) * r,
+        y: TREE.base + u * TREE.H,
+        z: Math.sin(th) * r,
+        r: rnd(7, 11),
+        rgb: FEST[(k % FEST.length)],
+        ph: Math.random() * TAU,
+        sp: rnd(1.6, 3.4)
+      });
+    }
+
+    stars.length = 0;
+    for (let i = 0; i < 240; i++) {
+      stars.push({ x: Math.random(), y: Math.random(), r: rnd(0.4, 1.5), ph: Math.random() * TAU, sp: rnd(0.4, 1.5) });
+    }
+
+    snow.length = 0;
+    for (let i = 0; i < 340; i++) {
+      snow.push({
+        x: rnd(-720, 720), y: rnd(-300, 780), z: rnd(-620, 620),
+        vy: rnd(22, 62), vx: rnd(-14, 14),
+        r: rnd(1.6, 4.4), ph: Math.random() * TAU
+      });
+    }
+
+    mound.length = 0;
+    for (let i = 0; i < 420; i++) {
+      const rr = Math.sqrt(Math.random());
+      const th = Math.random() * TAU;
+      const rad = TREE.R * 1.0 * rr;
+      mound.push({
+        x: Math.cos(th) * rad,
+        y: TREE.base - 4 + 20 * (1 - rr * rr) - rnd(0, 12),
+        z: Math.sin(th) * rad,
+        r: rnd(1.4, 3.0),
+        a: rnd(0.03, 0.11)
+      });
+    }
+  }
+
+  function project(x, y, z) {
+    const ca = Math.cos(S.angle), sa = Math.sin(S.angle);
+    const xr = x * ca - z * sa;
+    const zr = x * sa + z * ca;
+
+    const ct = Math.cos(S.tilt), st = Math.sin(S.tilt);
+    const yr = y * ct - zr * st;
+    const zr2 = y * st + zr * ct;
+
+    const s = 1400 / (1400 + zr2) * S.viewScale * S.zoom;
+    return { sx: S.cx + xr * s, sy: S.cy - yr * s, s: s, d: zr2 };
+  }
+
+  function dot(px, py, size, rgb, alpha) {
+    const sp = glow(rgb);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sp, px - size / 2, py - size / 2, size, size);
+  }
+
+  let bgGrad = null, vign = null, nebula = null;
+
+  function layout() {
+    S.DPR = Math.min(window.devicePixelRatio || 1, 2);
+    S.W = window.innerWidth;
+    S.H = window.innerHeight;
+    cvs.width = Math.round(S.W * S.DPR);
+    cvs.height = Math.round(S.H * S.DPR);
+    cvs.style.width = S.W + "px";
+    cvs.style.height = S.H + "px";
+    ctx.setTransform(S.DPR, 0, 0, S.DPR, 0, 0);
+
+    S.cx = S.W / 2;
+    S.cy = S.H * 0.44;
+    S.viewScale = Math.min(S.W, S.H * 1.35) / 960;
+    if (S.W < 620) S.viewScale *= 0.94;
+
+    bgGrad = ctx.createLinearGradient(0, 0, 0, S.H);
+    bgGrad.addColorStop(0,    "#050a18");
+    bgGrad.addColorStop(0.45, "#081226");
+    bgGrad.addColorStop(0.78, "#0a1a2e");
+    bgGrad.addColorStop(1,    "#050b16");
+
+    nebula = ctx.createRadialGradient(S.cx, S.cy - S.H * 0.06, 10, S.cx, S.cy, Math.max(S.W, S.H) * 0.62);
+    nebula.addColorStop(0,    "rgba(24,84,74,0.30)");
+    nebula.addColorStop(0.45, "rgba(16,44,74,0.14)");
+    nebula.addColorStop(1,    "rgba(0,0,0,0)");
+
+    vign = ctx.createRadialGradient(S.cx, S.cy, Math.min(S.W, S.H) * 0.22, S.cx, S.cy, Math.max(S.W, S.H) * 0.78);
+    vign.addColorStop(0, "rgba(0,0,0,0)");
+    vign.addColorStop(1, "rgba(0,0,0,0.72)");
+  }
+
+  function drawBackground(t) {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, S.W, S.H);
+
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = nebula;
+    ctx.fillRect(0, 0, S.W, S.H);
+
+    for (const s of stars) {
+      const a = 0.18 + 0.42 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph));
+      dot(s.x * S.W, s.y * S.H, s.r * 7, "190,215,255", a * 0.8);
+    }
+
+    const gy = S.cy + (TREE.base + 70) * S.viewScale * S.zoom;
+    const g = ctx.createRadialGradient(S.cx, gy, 4, S.cx, gy, S.W * 0.42);
+    g.addColorStop(0, "rgba(64,190,150,0.40)");
+    g.addColorStop(0.35, "rgba(30,120,130,0.16)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.save();
+    ctx.translate(S.cx, gy);
+    ctx.scale(1, 0.28);
+    ctx.translate(-S.cx, -gy);
+    ctx.fillStyle = g;
+    ctx.fillRect(S.cx - S.W * 0.5, gy - S.W * 0.5, S.W, S.W);
+    ctx.restore();
+  }
+
+  function drawMound() {
+    ctx.globalCompositeOperation = "lighter";
+    for (const p of mound) {
+      const pr = project(p.x, p.y, p.z);
+      const a = p.a * (0.6 + 0.4 * (1 - (pr.d + 200) / 400));
+      dot(pr.sx, pr.sy, p.r * pr.s * 6, "176,214,238", a);
+    }
+  }
+
+  function drawTree(t) {
+    ctx.globalCompositeOperation = "lighter";
+
+    const list = [];
+    for (const p of body) list.push({ p: p, pr: project(p.x, p.y, p.z) });
+    list.sort((a, b) => b.pr.d - a.pr.d);
+
+    for (const it of list) {
+      const p = it.p, pr = it.pr;
+      const tw = 0.72 + 0.28 * Math.sin(t * p.tw + p.ph);
+      const depth = 0.5 + 0.5 * (1 - (pr.d + 200) / 400);
+      const a = p.a * tw * Math.max(0.4, Math.min(1, depth));
+      dot(pr.sx, pr.sy, p.r * pr.s * 5.2, p.rgb, a * 0.9);
+    }
+
+    for (const l of lights) {
+      const pr = project(l.x, l.y, l.z);
+      const pulse = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(t * l.sp + l.ph), 1.6);
+      dot(pr.sx, pr.sy, l.r * pr.s * 3.0, l.rgb, 0.58 * pulse);
+      dot(pr.sx, pr.sy, l.r * pr.s * 1.05, "255,255,255", 0.12 * pulse);
+    }
+
+    drawStar(t);
+  }
+
+  function drawStar(t) {
+    const pr = project(0, TREE.base + TREE.H + 8, 0);
+    const pulse = 0.78 + 0.22 * Math.sin(t * 1.7);
+
+    ctx.save();
+    ctx.translate(pr.sx, pr.sy);
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 4; i++) {
+      const ang = t * 0.22 + i * Math.PI / 4;
+      const len = (i % 2 === 0 ? 200 : 118) * pr.s * S.zoom * pulse;
+      const w = (i % 2 === 0 ? 16 : 10) * pr.s;
+      const g = ctx.createLinearGradient(0, 0, Math.cos(ang) * len, Math.sin(ang) * len);
+      g.addColorStop(0, "rgba(255,238,190,0.55)");
+      g.addColorStop(1, "rgba(255,200,110,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, -w / 2);
+      ctx.lineTo(Math.cos(ang) * len, Math.sin(ang) * len);
+      ctx.lineTo(0, w / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, -w / 2);
+      ctx.lineTo(-Math.cos(ang) * len * 0.72, -Math.sin(ang) * len * 0.72);
+      ctx.lineTo(0, w / 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const R1 = 25 * pr.s * S.zoom * pulse, R2 = R1 * 0.42;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI / 2 + i * Math.PI / 5;
+      const rr = i % 2 === 0 ? R1 : R2;
+      const px = Math.cos(ang) * rr, py = Math.sin(ang) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, R1);
+    sg.addColorStop(0, "rgba(255,255,246,1)");
+    sg.addColorStop(0.55, "rgba(255,221,142,0.95)");
+    sg.addColorStop(1, "rgba(255,176,70,0.35)");
+    ctx.fillStyle = sg;
+    ctx.fill();
+    ctx.restore();
+
+    dot(pr.sx, pr.sy, 110 * pr.s * S.zoom * pulse, "255,214,140", 0.34);
+    dot(pr.sx, pr.sy, 44 * pr.s * S.zoom * pulse, "255,250,235", 0.4);
+  }
+
+  function drawSnow(dt, t) {
+    if (!S.snowOn) return;
+    ctx.globalCompositeOperation = "lighter";
+    for (const f of snow) {
+      f.y -= f.vy * dt;
+      f.x += (f.vx + Math.sin(t * 0.7 + f.ph) * 12) * dt;
+      if (f.y < TREE.base - 40) { f.y = 820; f.x = rnd(-720, 720); f.z = rnd(-620, 620); }
+
+      const pr = project(f.x, f.y, f.z);
+      if (pr.sx < -60 || pr.sx > S.W + 60 || pr.sy < -60 || pr.sy > S.H + 60) continue;
+      const a = 0.30 + 0.5 * Math.max(0, Math.min(1, (pr.d + 620) / 1240));
+      dot(pr.sx, pr.sy, f.r * pr.s * 3.4, "226,240,255", a * 0.3);
+      dot(pr.sx, pr.sy, f.r * pr.s * 1.5, "255,255,255", a * 0.45);
+    }
+  }
+
+  let last = performance.now();
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    S.t += dt;
+
+    if (!S.dragging) S.angle += S.auto * dt;
+
+    drawBackground(S.t);
+    drawMound();
+    drawTree(S.t);
+    drawSnow(dt, S.t);
+
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = vign;
+    ctx.fillRect(0, 0, S.W, S.H);
+
+    requestAnimationFrame(frame);
+  }
+
+  cvs.addEventListener("pointerdown", e => {
+    S.dragging = true;
+    S.lastX = e.clientX; S.lastY = e.clientY;
+    try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  cvs.addEventListener("pointermove", e => {
+    if (!S.dragging) return;
+    const dx = e.clientX - S.lastX, dy = e.clientY - S.lastY;
+    S.lastX = e.clientX; S.lastY = e.clientY;
+    S.angle += dx * 0.008;
+    S.tilt = Math.max(-0.34, Math.min(0.34, S.tilt + dy * 0.0022));
+  });
+  cvs.addEventListener("pointerup", () => { S.dragging = false; });
+  cvs.addEventListener("pointercancel", () => { S.dragging = false; });
+
+  cvs.addEventListener("wheel", e => {
+    e.preventDefault();
+    S.zoom = Math.max(0.62, Math.min(2.1, S.zoom * (1 - e.deltaY * 0.0012)));
+  }, { passive: false });
+
+  /* ---------- 背景音乐（本地 bgm.mp3，循环 + 淡入淡出） ---------- */
+  const bgm = document.getElementById("bgm");
+  bgm.loop = true;
+  bgm.preload = "auto";
+  bgm.volume = 0;
+
+  const TARGET_VOL = 0.42;
+  let playing = false, userMuted = false, fadeTimer = null;
+
+  function fadeTo(target, ms) {
+    clearInterval(fadeTimer);
+    const step = 40;
+    const delta = (target - bgm.volume) / Math.max(1, ms / step);
+    fadeTimer = setInterval(() => {
+      let v = bgm.volume + delta;
+      if ((delta > 0 && v >= target) || (delta < 0 && v <= target)) {
+        v = target;
+        clearInterval(fadeTimer);
+        if (v <= 0) bgm.pause();
+      }
+      bgm.volume = Math.max(0, Math.min(1, v));
+    }, step);
+  }
+
+  const soundBtn = document.getElementById("sound");
+  const hintEl = document.querySelector(".hint");
+
+  function setSoundUI(on) {
+    soundBtn.classList.toggle("on", on);
+    soundBtn.textContent = on ? "♫" : "♪";
+  }
+
+  function playBgm() {
+    const p = bgm.play();
+    if (!p || !p.then) return;
+    p.then(() => {
+      playing = true;
+      setSoundUI(true);
+      fadeTo(TARGET_VOL, 1800);
+      if (hintEl) hintEl.textContent = "拖动旋转 · 滚轮缩放";
+    }).catch(() => {
+      playing = false;
+      setSoundUI(false);
+      if (hintEl) hintEl.textContent = "点击任意处开启音乐 · 拖动旋转";
+    });
+  }
+
+  function stopBgm() {
+    playing = false;
+    setSoundUI(false);
+    fadeTo(0, 700);
+  }
+
+  soundBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    if (playing) { userMuted = true; stopBgm(); }
+    else { userMuted = false; playBgm(); }
+  });
+
+  /* 浏览器禁止无交互自动播放：首次点击 / 按键时启动 */
+  function unlock(e) {
+    if (e && e.target && e.target.closest && e.target.closest(".tools")) return;
+    if (!playing && !userMuted) playBgm();
+    window.removeEventListener("pointerdown", unlock);
+    window.removeEventListener("keydown", unlock);
+  }
+  window.addEventListener("pointerdown", unlock);
+  window.addEventListener("keydown", unlock);
+
+  playBgm();
+
+  const snowBtn = document.getElementById("snowBtn");
+  snowBtn.classList.add("on");
+  snowBtn.addEventListener("click", () => {
+    S.snowOn = !S.snowOn;
+    snowBtn.classList.toggle("on", S.snowOn);
+  });
+
+  /* ---------- 可编辑祝福文字（最多 50 字，本地记忆） ---------- */
+  const greeting = document.getElementById("greeting");
+  const counter = document.getElementById("counter");
+  const titleBox = document.querySelector(".title");
+  const MAX_CHARS = 50;
+  const STORE_KEY = "xmas-greeting-v176";
+  const DEFAULT_TEXT = "Merry Christmas";
+
+  const count = s => Array.from(s).length;
+  const sizeFor = s => greeting.classList.toggle("long", count(s) > 16);
+
+  function refreshCounter() {
+    const n = count(greeting.textContent.trim());
+    counter.textContent = n + " / " + MAX_CHARS;
+    sizeFor(greeting.textContent.trim());
+  }
+
+  const saved = localStorage.getItem(STORE_KEY);
+  if (saved && saved.trim()) greeting.textContent = saved;
+  refreshCounter();
+
+  greeting.addEventListener("focusin", () => titleBox.classList.add("editing"));
+
+  greeting.addEventListener("blur", () => {
+    titleBox.classList.remove("editing");
+    let t = greeting.textContent.replace(/\s+/g, " ").trim();
+    if (!count(t)) t = DEFAULT_TEXT;
+    greeting.textContent = t;
+    try { localStorage.setItem(STORE_KEY, t); } catch (err) {}
+    refreshCounter();
+  });
+
+  greeting.addEventListener("input", () => {
+    const raw = greeting.textContent;
+    const clean = raw.replace(/[\r\n]+/g, " ");
+    if (clean !== raw) greeting.textContent = clean;
+    if (count(clean) > MAX_CHARS) {
+      greeting.textContent = Array.from(clean).slice(0, MAX_CHARS).join("");
+      const r = document.createRange();
+      r.selectNodeContents(greeting);
+      r.collapse(false);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+    refreshCounter();
+  });
+
+  greeting.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); greeting.blur(); }
+  });
+
+  greeting.addEventListener("paste", e => {
+    e.preventDefault();
+    const txt = ((e.clipboardData || window.clipboardData).getData("text") || "")
+      .replace(/[\r\n]+/g, " ").slice(0, MAX_CHARS);
+    document.execCommand("insertText", false, txt);
+  });
+
+  layout();
+  build();
+  window.addEventListener("resize", layout);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
